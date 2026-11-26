@@ -160,7 +160,7 @@ def render(path, model, reqs, individual, collective, coverage, failures=(), rev
     ]
     for a in critical:
         lines.append(
-            f"  - {a.criterion} ({', '.join(e.id for e in a.evidence)}) — {cell(a.explanation)}"
+            f"  - {a.criterion} ({', '.join(dict.fromkeys(e.id for e in a.evidence))}) — {cell(a.explanation)}"
         )
     lines += ["", "## 6. Итог", ""]
     incomplete = failures or any(
@@ -193,5 +193,5 @@ def render(path, model, reqs, individual, collective, coverage, failures=(), rev
             ),
         )
         for a in ordered[:3]:
-            lines.append(f"- {', '.join(e.id for e in a.evidence)} — {cell(a.suggestion)}")
+            lines.append(f"- {', '.join(dict.fromkeys(e.id for e in a.evidence))} — {cell(a.suggestion)}")
     return "\n".join(lines) + "\n"
