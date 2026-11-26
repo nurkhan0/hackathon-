@@ -94,11 +94,13 @@ def run(source, target, client):
         coverage,
         failures,
         review_note,
+        None if isinstance(client, FakeClient) else client.usage.summary(),
     )
     target.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as tmp:
         tmp.write(report)
     os.replace(tmp.name, target)
+    return {"reqs": reqs, "individual": verified, "collective": verified_set, "failures": failures}
 
 
 def main():
