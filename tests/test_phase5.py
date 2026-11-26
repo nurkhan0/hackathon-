@@ -207,7 +207,8 @@ def test_estimate_precedes_requests_and_includes_set_batches(tmp_path, capsys):
     src.write_text("1. Проверить баланс.")
     client = Stub()
     run(src, dst, client)
-    assert client.calls == 3
+    # 3 analyst requests plus 1 reviewer request for the lint findings.
+    assert client.calls == 4
 
 
 def test_markdown_uses_literal_quotes(tmp_path):

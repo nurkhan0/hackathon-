@@ -5,7 +5,7 @@ from difflib import SequenceMatcher
 from itertools import combinations
 
 from .models import defect
-from .review import COLLECTIVE, batch_review
+from .review import COLLECTIVE, batch_review, parallel
 from .interface import interface_checks, scoped_section
 
 TOPICS = {
@@ -63,7 +63,7 @@ def limits(req):
             yield key, value
 
 
-def check_set(reqs, client, failures=None):
+def check_set(reqs, client, failures=None, document=""):
     if not reqs:
         raise ValueError("В документе не выделено требований.")
     all_units = reqs
@@ -138,8 +138,17 @@ def check_set(reqs, client, failures=None):
             )
         )
     batches, coverage = set_batches(all_units)
-    for batch in batches:
-        out.extend(batch_review(client, batch, COLLECTIVE, "set", failures))
+    out.extend(
+        parallel(
+            client,
+            [
+                lambda batch=batch: batch_review(
+                    client, batch, COLLECTIVE, "set", failures, document=document
+                )
+                for batch in batches
+            ],
+        )
+    )
     return out, coverage
 
 

@@ -50,7 +50,7 @@ def unique(items):
     return list(result.values())
 
 
-def render(path, model, reqs, individual, collective, coverage, failures=()):
+def render(path, model, reqs, individual, collective, coverage, failures=(), review_note=None):
     lookup = {r.id: r for r in reqs}
     collective = unique(collective)
     findings = unique([a for a in individual + collective if a.verdict == "нарушение"])
@@ -64,6 +64,7 @@ def render(path, model, reqs, individual, collective, coverage, failures=()):
         f"- Дата (UTC) — {datetime.now(UTC):%Y-%m-%d %H:%M:%S}",
         f"- Модель — {cell(model)}",
         f"- Коммит — `{commit()}`",
+        *([f"- Рецензент — {review_note}"] if review_note else []),
     ]
     mock = model == "FakeClient"
     if mock:

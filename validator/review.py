@@ -1,4 +1,5 @@
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 from .models import Assessment, Schema
 
@@ -34,7 +35,24 @@ class Assessments(Schema):
 ACCEPTANCE = ("Проверяемость", "Трассируемость")
 
 
-def evaluate(client, reqs, criteria, task, context=()):
+def doc_context(document):
+    if not document:
+        return ""
+    return (
+        " Полный текст документа дан только как контекст: прежде чем объявить пропуск или "
+        "противоречие, проверь другие разделы. Оценивай и цитируй только переданные ID.\n<document>\n"
+        + document
+        + "\n</document>"
+    )
+
+
+def parallel(client, jobs):
+    """Run independent batch jobs, keeping their order; providers set how many at once."""
+    with ThreadPoolExecutor(max_workers=getattr(client, "workers", 1)) as pool:
+        return [a for part in pool.map(lambda job: job(), jobs) for a in part]
+
+
+def evaluate(client, reqs, criteria, task, context=(), document=""):
     grouped = task == "set"
     rows = [
         {
@@ -65,12 +83,19 @@ def evaluate(client, reqs, criteria, task, context=()):
         for row in rows:
             row["requirements"] = context
         instruction += " Сопоставь сценарий с указанными требованиями и назови связанный ID в пояснении либо поясни пробел. В доказательстве процитируй проверяемый сценарий."
-    # Severity only means something for a violation; drop it elsewhere instead of rejecting the batch.
+    instruction += doc_context(document)
+    ids = {r.id for r in reqs}
+    # Severity only means something for a violation: drop it elsewhere instead of the whole batch.
+    # With the whole document in view the model may also cite neighbours: keep the assessed IDs only.
     items = [
-        a if a.verdict == "нарушение" else a.model_copy(update={"severity": "нет"})
+        a.model_copy(
+            update={
+                "severity": a.severity if a.verdict == "нарушение" else "нет",
+                "evidence": [e for e in a.evidence if e.id in ids] or a.evidence,
+            }
+        )
         for a in client.request(task, instruction, rows, Assessments).items
     ]
-    ids = {r.id for r in reqs}
     seen = Counter()
     for a in items:
         links = {e.id for e in a.evidence}
@@ -92,16 +117,16 @@ def evaluate(client, reqs, criteria, task, context=()):
     return items
 
 
-def batch_review(client, batch, criteria, task, failures, context=()):
+def batch_review(client, batch, criteria, task, failures, context=(), document=""):
     try:
-        return evaluate(client, batch, criteria, task, context)
+        return evaluate(client, batch, criteria, task, context, document)
     except (ValueError, RuntimeError, OSError) as exc:
         # Lighter models garble large per-item batches; retry them one requirement at a time.
         if isinstance(exc, ValueError) and task == "review" and len(batch) > 1:
             return [
                 a
                 for r in batch
-                for a in batch_review(client, [r], criteria, task, failures, context)
+                for a in batch_review(client, [r], criteria, task, failures, context, document)
             ]
         if failures is None:
             raise
@@ -128,12 +153,20 @@ def review_batches(reqs):
             yield units[i : i + 3], criteria
 
 
-def review(reqs, client, failures=None):
+def review(reqs, client, failures=None, document=""):
     context = [{"id": r.id, "quote": r.quote} for r in reqs if r.kind == "requirement"]
-    return [
-        a
-        for batch, criteria in review_batches(reqs)
-        for a in batch_review(
-            client, batch, criteria, "review", failures, context if criteria == ACCEPTANCE else ()
-        )
-    ]
+    return parallel(
+        client,
+        [
+            lambda batch=batch, criteria=criteria: batch_review(
+                client,
+                batch,
+                criteria,
+                "review",
+                failures,
+                context if criteria == ACCEPTANCE else (),
+                document,
+            )
+            for batch, criteria in review_batches(reqs)
+        ],
+    )

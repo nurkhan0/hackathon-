@@ -5,14 +5,27 @@ from math import ceil
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from validator.critic import critique
 from validator.ingest import ingest
 from validator.lint import lint
-from validator.llm import FakeClient, GeminiClient
+from validator.llm import ClaudeCLIClient, FakeClient, GeminiClient
 from validator.report import render
 from validator.review import review, review_batches
 from validator.segment import segment
 from validator.setlevel import check_set, set_batches
 from validator.verify import verify
+
+
+def recheck(individual, collective, client, document, failures):
+    """Send confirmed violations to the reviewer pass; other verdicts stay as they are."""
+    out, dropped, total = [], 0, 0
+    for part in (individual, collective):
+        violations = [a for a in part if a.verdict == "нарушение"]
+        kept, removed = critique(violations, client, document, failures)
+        out.append([a for a in part if a.verdict != "нарушение"] + kept)
+        dropped, total = dropped + removed, total + len(violations)
+    note = f"второй проход модели отклонил {dropped} из {total} замечаний и пересмотрел серьёзность"
+    return out[0], out[1], note
 
 
 def run(source, target, client):
@@ -32,7 +45,7 @@ def run(source, target, client):
                 "Выберите отдельный файл для черновика: в паспорте указана реальная модель."
             )
     failures = []
-    if isinstance(client, GeminiClient):
+    if not isinstance(client, FakeClient):
         from validator.segment import structural_kind
 
         baseline = segment(doc, FakeClient())
@@ -41,28 +54,39 @@ def run(source, target, client):
             + len(list(review_batches(baseline)))
             + len(set_batches(baseline)[0])
         )
+        timing = (
+            f"примерно {ceil(max(0, requests - 1) * 15 / 60)} мин на паузы по 15 секунд"
+            if isinstance(client, GeminiClient)
+            else f"до {client.workers} запросов одновременно"
+        )
         print(
-            f"Оценка без кэша: около {requests} запросов; примерно {ceil(max(0, requests - 1) * 15 / 60)} мин "
-            "на паузы по 15 секунд плюс время ответа модели.",
+            f"Оценка без кэша: около {requests} запросов; {timing} плюс время ответа модели. "
+            "Рецензент добавит по запросу на каждые 30 замечаний.",
             flush=True,
         )
     reqs = segment(doc, client, failures)
     if not reqs:
         raise ValueError("В документе не выделено требований.")
-    individual = [a for r in reqs for a in lint(r)] + review(reqs, client, failures)
-    collective, coverage = check_set(reqs, client, failures)
+    individual = [a for r in reqs for a in lint(r)] + review(reqs, client, failures, doc.text)
+    collective, coverage = check_set(reqs, client, failures, doc.text)
     verified = verify(individual, doc, reqs)
     verified_set = verify(collective, doc, reqs)
     if len(verified) + len(verified_set) != len(individual) + len(collective):
         failures.append("Проверка доказательств: отклонены оценки с неподтверждёнными цитатами")
+    review_note = None
+    if not isinstance(client, FakeClient):
+        verified, verified_set, review_note = recheck(
+            verified, verified_set, client, doc.text, failures
+        )
     report = render(
         source,
-        client.model,
+        client.label,
         reqs,
         verified,
         verified_set,
         coverage,
         failures,
+        review_note,
     )
     target.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as tmp:
@@ -76,6 +100,7 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--mock", action="store_true")
     parser.add_argument("--check-llm", action="store_true")
+    parser.add_argument("--provider", choices=("gemini", "claude-cli"))
     args = parser.parse_args()
     if args.check_llm and (args.mock or args.input or args.output):
         parser.error("--check-llm запускается отдельно.")
@@ -89,13 +114,21 @@ def main():
 
             root = Path(__file__).resolve().parent
             load_dotenv(root / ".env")
-            model = os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash"
-            if args.check_llm:
-                print(f"Модель — {model}", flush=True)
-            key = os.environ.get("GEMINI_API_KEY")
-            if not key:
-                raise ValueError("Нет ключа. Задайте GEMINI_API_KEY в .env или окружении.")
-            client = GeminiClient(key, model, root / ".cache")
+            provider = args.provider or os.environ.get("LLM_PROVIDER") or "gemini"
+            if provider == "claude-cli":
+                model = os.environ.get("CLAUDE_MODEL") or "claude-opus-5-5"
+                effort = os.environ.get("CLAUDE_EFFORT") or "high"
+                client = ClaudeCLIClient(model, root / ".cache", effort)
+                if args.check_llm:
+                    print(f"Модель — {client.label}", flush=True)
+            else:
+                model = os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash"
+                if args.check_llm:
+                    print(f"Модель — {model}", flush=True)
+                key = os.environ.get("GEMINI_API_KEY")
+                if not key:
+                    raise ValueError("Нет ключа. Задайте GEMINI_API_KEY в .env или окружении.")
+                client = GeminiClient(key, model, root / ".cache")
         if args.check_llm:
             client.check()
             print("Проверка успешна: модель ответила.")
