@@ -65,14 +65,18 @@ def evaluate(client, reqs, criteria, task, context=()):
         for row in rows:
             row["requirements"] = context
         instruction += " Сопоставь сценарий с указанными требованиями и назови связанный ID в пояснении либо поясни пробел. В доказательстве процитируй проверяемый сценарий."
-    items = client.request(task, instruction, rows, Assessments).items
+    # Severity only means something for a violation; drop it elsewhere instead of rejecting the batch.
+    items = [
+        a if a.verdict == "нарушение" else a.model_copy(update={"severity": "нет"})
+        for a in client.request(task, instruction, rows, Assessments).items
+    ]
     ids = {r.id for r in reqs}
     seen = Counter()
     for a in items:
         links = {e.id for e in a.evidence}
         if not links <= ids or (not grouped and len(links) != 1):
             raise ValueError("Ответ модели содержит неверную привязку к требованию.")
-        if (a.verdict == "нарушение") == (a.severity == "нет"):
+        if a.verdict == "нарушение" and a.severity == "нет":
             raise ValueError("Серьёзность несовместима с вердиктом.")
         if (
             grouped
@@ -91,11 +95,21 @@ def evaluate(client, reqs, criteria, task, context=()):
 def batch_review(client, batch, criteria, task, failures, context=()):
     try:
         return evaluate(client, batch, criteria, task, context)
-    except (ValueError, RuntimeError, OSError):
+    except (ValueError, RuntimeError, OSError) as exc:
+        # Lighter models garble large per-item batches; retry them one requirement at a time.
+        if isinstance(exc, ValueError) and task == "review" and len(batch) > 1:
+            return [
+                a
+                for r in batch
+                for a in batch_review(client, [r], criteria, task, failures, context)
+            ]
         if failures is None:
             raise
+        reason = str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__
         failures.append(
-            f"{'Набор' if task == 'set' else 'Ревью'}: " + ", ".join(r.id for r in batch)
+            f"{'Набор' if task == 'set' else 'Ревью'}: "
+            + ", ".join(r.id for r in batch)
+            + f" — {reason}"
         )
         return []
 

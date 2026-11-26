@@ -29,6 +29,40 @@ def test_temporal_conflict_preserves_evidence_and_converts_units():
     assert coverage["производительность"] and not coverage["локализация"]
 
 
+def test_severity_on_non_violation_is_normalized_not_rejected():
+    class SloppyClient(FakeClient):
+        def request(self, task, instruction, data, schema):
+            result = super().request(task, instruction, data, schema)
+            if task == "segment":
+                return result
+            items = [a.model_copy(update={"severity": "низкая"}) for a in result.items]
+            return result.model_copy(update={"items": items})
+
+    doc = parse(["1. Отправить чек в течение 1 минуты."])
+    client = SloppyClient()
+    failures = []
+    out = review(segment(doc, client), client, failures)
+    assert not failures
+    assert out and all(a.severity == "нет" for a in out)
+
+
+def test_garbled_multi_item_batch_is_retried_one_by_one():
+    class LossyClient(FakeClient):
+        def request(self, task, instruction, data, schema):
+            result = super().request(task, instruction, data, schema)
+            if task != "review" or len(data) == 1:
+                return result
+            return result.model_copy(update={"items": result.items[:-1]})
+
+    doc = parse(["1. Отправить чек.\n2. Отправить письмо.\n3. Отправить push."])
+    client = LossyClient()
+    failures = []
+    reqs = segment(doc, client)
+    out = review(reqs, client, failures)
+    assert not failures
+    assert len(out) == len(reqs) * len(INDIVIDUAL)
+
+
 def test_money_conflict_between_sections():
     doc = parse(["# Основная часть\n1. Порог равен 1 000 тенге.\n# API\n2. Порог равен 500 ₸."])
     client = FakeClient()
