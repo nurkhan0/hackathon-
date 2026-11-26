@@ -64,3 +64,22 @@ def test_pdf_text_layer_and_page_positions(tmp_path):
     assert [r.block.page for r in reqs] == [1, 2]
     assert reqs[1].quote == "System must send alerts."
     assert all(doc.text[r.start : r.start + len(r.quote)] == r.quote for r in reqs)
+
+
+def test_contradictions_lead_the_fix_first_list():
+    from validator.ingest import parse
+    from validator.models import defect
+    from validator.report import render
+    from validator.segment import segment
+
+    doc = parse(["1. Вернуть 200.\n2. Вернуть 400.\n3. Отправить push."])
+    r1, r2, r3 = segment(doc, FakeClient())
+    individual = [
+        defect("Однозначность", "критичная", [r3], "Неясно", "Уточнить push"),
+        defect("Полнота", "существенная", [r1], "Нет", "Дополнить"),
+    ]
+    collective = [defect("Непротиворечивость", "критичная", [r1, r2], "200 или 400", "Согласовать коды")]
+    report = render("doc.md", "offline-test", [r1, r2, r3], individual, collective, {})
+    fixes = report.partition("Исправить в первую очередь:")[2].split("\n- ")[1:]
+    assert fixes[0].startswith("R-001, R-002 — Согласовать коды")
+    assert fixes[1].startswith("R-003 — Уточнить push")

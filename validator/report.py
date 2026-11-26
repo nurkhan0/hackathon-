@@ -184,8 +184,13 @@ def render(path, model, reqs, individual, collective, coverage, failures=(), rev
         lines.append("По правилу допуска начинать разработку и тестирование можно.")
     if findings:
         lines += ["", "Исправить в первую очередь:", ""]
+        # Within a severity, contradictions between requirements come first: they block both sides.
         ordered = sorted(
-            findings, key=lambda a: ["критичная", "существенная", "низкая"].index(a.severity)
+            findings,
+            key=lambda a: (
+                ["критичная", "существенная", "низкая"].index(a.severity),
+                a.criterion != "Непротиворечивость",
+            ),
         )
         for a in ordered[:3]:
             lines.append(f"- {', '.join(e.id for e in a.evidence)} — {cell(a.suggestion)}")
