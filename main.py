@@ -16,6 +16,9 @@ from validator.setlevel import check_set, set_batches
 from validator.verify import verify
 
 
+DEFAULT_FALLBACKS = "gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+
+
 def recheck(individual, collective, client, document, failures):
     """Send confirmed violations to the reviewer pass; other verdicts stay as they are."""
     out, dropped, total = [], 0, 0
@@ -132,10 +135,13 @@ def main():
                 key = os.environ.get("GEMINI_API_KEY")
                 if not key:
                     raise ValueError("Нет ключа. Задайте GEMINI_API_KEY в .env или окружении.")
-                client = GeminiClient(key, model, root / ".cache")
+                fallbacks = os.environ.get("GEMINI_FALLBACK_MODELS") or DEFAULT_FALLBACKS
+                client = GeminiClient(
+                    key, model, root / ".cache", fallbacks=[m.strip() for m in fallbacks.split(",") if m.strip()]
+                )
         if args.check_llm:
             client.check()
-            print("Проверка успешна: модель ответила.")
+            print(f"Проверка успешна: модель ответила — {client.label}.")
             return
         run(args.input, args.output, client)
     except (OSError, ValueError, RuntimeError, ImportError) as exc:

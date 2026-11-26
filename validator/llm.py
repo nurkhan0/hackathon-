@@ -67,7 +67,10 @@ class FakeClient(LLMClient):
 
 
 class GeminiClient(LLMClient):
-    def __init__(self, api_key, model, cache_dir, interval=15):
+    fallbacks = ()  # models to switch to when the current one is overloaded or retired
+    primary = None
+
+    def __init__(self, api_key, model, cache_dir, interval=15, fallbacks=()):
         try:
             from google import genai
         except ImportError:
@@ -77,33 +80,59 @@ class GeminiClient(LLMClient):
             # timeout in ms: a hung request then ends with a retryable 504 instead of blocking forever
             api_key=api_key, http_options={"retry_options": {"attempts": 1}, "timeout": 120_000}
         )
-        self.model = model
+        self.model = self.primary = model
+        self.fallbacks = [m for m in fallbacks if m != model]
         self.cache_dir = cache_dir
         self.interval = interval
         self.last_request = 0.0
 
+    @property
+    def label(self):
+        if self.primary and self.model != self.primary:
+            return f"{self.primary} → {self.model} (переключение на резервную модель из-за недоступности)"
+        return self.model
+
+    def chain(self):
+        """Current model first, then the fallbacks not tried yet."""
+        rest = list(self.fallbacks)
+        return [self.model, *rest[rest.index(self.model) + 1 :]] if self.model in rest else [self.model, *rest]
+
+    def switch(self, model, code):
+        print(f"Модель {self.model} недоступна ({code}), переключаюсь на {model}.", flush=True)
+        self.model = model
+
     def check(self):
-        try:
-            result = self.service.models.generate_content(model=self.model, contents="Ответь: ОК")
-            if not result.text or not result.text.strip():
-                raise ValueError("empty")
-        except Exception as exc:
-            code = getattr(exc, "code", None)
-            if code in (401, 403) or code == 400 and "key" in str(exc).lower():
-                reason = "Ключ недействителен или доступ запрещён. Проверьте GEMINI_API_KEY и права проекта."
-            elif code == 404:
-                reason = "Модель не найдена. Проверьте GEMINI_MODEL в Google AI Studio."
-            elif code == 429:
-                reason = "Исчерпана квота (429). Проверьте лимит проекта и повторите позже."
-            elif code in RETRYABLE_CODES:
-                reason = f"Модель временно перегружена ({code}). Повторите позже или выберите другую GEMINI_MODEL."
-            elif code:
-                reason = f"Ошибка API ({code}). Проверьте настройки модели и проекта."
-            elif isinstance(exc, ValueError):
-                reason = "Нет текстового ответа. Проверьте модель и повторите позже."
-            else:
-                reason = "Не удалось связаться с сервисом. Проверьте сеть и доступ к Gemini."
-            raise RuntimeError(reason) from None
+        models = self.chain()
+        for n, model in enumerate(models):
+            try:
+                result = self.service.models.generate_content(model=model, contents="Ответь: ОК")
+                if not result.text or not result.text.strip():
+                    raise ValueError("empty")
+                if model != self.model:
+                    self.switch(model, "проверка")
+                return
+            except Exception as exc:
+                code = getattr(exc, "code", None)
+                if n + 1 < len(models) and (code == 404 or code in RETRYABLE_CODES):
+                    continue
+                raise RuntimeError(self.reason(exc)) from None
+
+    @staticmethod
+    def reason(exc):
+        code = getattr(exc, "code", None)
+        if code in (401, 403) or code == 400 and "key" in str(exc).lower():
+            return "Ключ недействителен или доступ запрещён. Проверьте GEMINI_API_KEY и права проекта."
+        if code == 404:
+            return "Модель не найдена. Проверьте GEMINI_MODEL в Google AI Studio."
+        if code == 429:
+            return "Исчерпана квота (429). Проверьте лимит проекта и повторите позже."
+        if code in RETRYABLE_CODES:
+            return f"Модель временно перегружена ({code}). Повторите позже или выберите другую GEMINI_MODEL."
+        if code:
+            return f"Ошибка API ({code}). Проверьте настройки модели и проекта."
+        if isinstance(exc, ValueError):
+            return "Нет текстового ответа. Проверьте модель и повторите позже."
+        return "Не удалось связаться с сервисом. Проверьте сеть и доступ к Gemini."
 
     def request(self, task, instruction, data, schema):
         from google.genai.errors import APIError
@@ -115,26 +144,38 @@ class GeminiClient(LLMClient):
             "response_json_schema": schema.model_json_schema(),
             "system_instruction": instruction + INJECTION_GUARD,
         }
-        path = cache_path(self.cache_dir, [self.model, task, config, prompt])
-        if path.exists():
-            return schema.model_validate_json(path.read_text(encoding="utf-8"))
-        for attempt in range(5):
-            time.sleep(max(0, self.last_request + self.interval - time.monotonic()))
-            self.last_request = time.monotonic()
-            try:
-                response = self.service.models.generate_content(
-                    model=self.model, contents=prompt, config=config
-                )
-            except APIError as exc:
-                if exc.code not in RETRYABLE_CODES or attempt == 4:
-                    raise RuntimeError(f"Gemini вернул код {exc.code} на этапе {task}.") from None
-                time.sleep(self.interval * 2**attempt)
-                continue
-            except Exception:
-                raise RuntimeError(f"Сбой соединения на этапе {task}.") from None
-            result = schema.model_validate_json(response.text or "")
-            save(path, result)
-            return result
+        models = self.chain()
+        code = None
+        for n, model in enumerate(models):
+            if model != self.model:
+                self.switch(model, code)
+            path = cache_path(self.cache_dir, [model, task, config, prompt])
+            if path.exists():
+                return schema.model_validate_json(path.read_text(encoding="utf-8"))
+            # With a fallback left, give up on an overloaded model quickly; the last one gets more tries.
+            attempts = 2 if n + 1 < len(models) else 5
+            for attempt in range(attempts):
+                time.sleep(max(0, self.last_request + self.interval - time.monotonic()))
+                self.last_request = time.monotonic()
+                try:
+                    response = self.service.models.generate_content(
+                        model=model, contents=prompt, config=config
+                    )
+                except APIError as exc:
+                    code = exc.code
+                    if code == 404 and n + 1 < len(models):
+                        break
+                    if code not in RETRYABLE_CODES:
+                        raise RuntimeError(f"Gemini вернул код {code} на этапе {task}.") from None
+                    if attempt + 1 < attempts:
+                        time.sleep(self.interval * 2**attempt)
+                    continue
+                except Exception:
+                    raise RuntimeError(f"Сбой соединения на этапе {task}.") from None
+                result = schema.model_validate_json(response.text or "")
+                save(path, result)
+                return result
+        raise RuntimeError(f"Gemini вернул код {code} на этапе {task}: все модели недоступны.")
 
 
 class ClaudeCLIClient(LLMClient):
