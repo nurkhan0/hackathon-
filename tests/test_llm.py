@@ -2,13 +2,16 @@ import sys
 import time
 from types import ModuleType, SimpleNamespace
 
+import pytest
+
 from validator.llm import GeminiClient
 from validator.segment import Segments
 
 
-def test_rate_limit_retry_cache_and_model_isolation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("status", [429, 503])
+def test_rate_limit_retry_cache_and_model_isolation(tmp_path, monkeypatch, status):
     class APIError(Exception):
-        code = 429
+        code = status
 
     api = ModuleType("google.genai.errors")
     api.APIError = APIError

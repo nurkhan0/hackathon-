@@ -2,6 +2,9 @@ from abc import ABC, abstractmethod
 
 from .models import Schema
 
+# Quota and temporary overload ("high demand") codes that are worth retrying.
+RETRYABLE_CODES = (429, 500, 503, 504)
+
 
 class LLMClient(ABC):
     model: str
@@ -65,6 +68,8 @@ class GeminiClient(LLMClient):
                 reason = "Модель не найдена. Проверьте GEMINI_MODEL в Google AI Studio."
             elif code == 429:
                 reason = "Исчерпана квота (429). Проверьте лимит проекта и повторите позже."
+            elif code in RETRYABLE_CODES:
+                reason = f"Модель временно перегружена ({code}). Повторите позже или выберите другую GEMINI_MODEL."
             elif code:
                 reason = f"Ошибка API ({code}). Проверьте настройки модели и проекта."
             elif isinstance(exc, ValueError):
@@ -103,7 +108,7 @@ class GeminiClient(LLMClient):
                     model=self.model, contents=prompt, config=config
                 )
             except APIError as exc:
-                if exc.code != 429 or attempt == 4:
+                if exc.code not in RETRYABLE_CODES or attempt == 4:
                     raise RuntimeError(f"Gemini вернул код {exc.code} на этапе {task}.") from None
                 time.sleep(self.interval * 2**attempt)
                 continue
