@@ -49,3 +49,7 @@ yarn-error.log*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Кэш ответов модели и тестов
+.cache/
+.pytest_cache/

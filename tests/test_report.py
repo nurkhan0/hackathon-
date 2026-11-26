@@ -1,0 +1,49 @@
+import re
+
+from main import run
+from validator.llm import FakeClient
+
+
+def test_report_structure_and_decision(tmp_path):
+    src = tmp_path / "source.md"
+    dst = tmp_path / "out" / "report.md"
+    src.write_text("# Оплата\n1. Сервис должен вернуть TBD.\n", encoding="utf-8")
+    run(src, dst, FakeClient())
+    report = dst.read_text(encoding="utf-8")
+    assert re.findall(r"^## (\d)\. ", report, re.MULTILINE) == list("123456")
+    assert "FakeClient" in report and "строка 2" in report
+    assert "Критичных дефектов — 1" in report
+    assert "Решение не принимается" in report
+    assert "Сервис должен вернуть TBD." in report
+
+
+def test_pdf_text_layer_and_page_positions(tmp_path):
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    from validator.ingest import ingest
+    from validator.segment import segment
+
+    path = tmp_path / "source.pdf"
+    writer = PdfWriter()
+    for text in ["System shall log events.", "System must send alerts."]:
+        page = writer.add_blank_page(width=400, height=200)
+        font = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+        )
+        stream = DecodedStreamObject()
+        stream.set_data(f"BT /F1 12 Tf 12 120 Td ({text}) Tj ET".encode())
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    writer.write(path)
+    doc = ingest(path)
+    reqs = segment(doc, FakeClient())
+    assert [r.block.page for r in reqs] == [1, 2]
+    assert reqs[1].quote == "System must send alerts."
+    assert all(doc.text[r.start : r.start + len(r.quote)] == r.quote for r in reqs)
