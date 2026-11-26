@@ -72,3 +72,75 @@ def judge(client, part, start, document, failures):
         elif ruling.keep:
             kept.append(a.model_copy(update={"severity": ruling.severity}))
     return kept, len(part) - len(kept)
+
+
+DEDUP_INSTRUCTION = (
+    "Ты рецензент отчёта о ревью требований. Пиши по-русски. Тебе переданы пронумерованные критичные "
+    "дефекты. Один и тот же дефект документа часто отмечен у нескольких требований: например, одно "
+    "противоречие кодов ответа видно в каждом пункте, который его касается. Для каждого номера укажи "
+    "duplicate_of — номер дефекта, который описывает ту же самую проблему документа, или null, если "
+    "дефект самостоятельный. Основным в группе выбирай самое полное описание. Разные проблемы, даже "
+    "в одних и тех же требованиях, не объединяй."
+)
+
+
+class Duplicate(Schema):
+    index: int
+    duplicate_of: int | None
+    reason: str
+
+
+class Duplicates(Schema):
+    items: list[Duplicate]
+
+
+def merge_duplicates(individual, collective, client, document, failures):
+    """Count each critical document defect once: repeats are downgraded and point to the main one."""
+    combined = individual + collective
+    positions = [
+        i for i, a in enumerate(combined) if a.verdict == "нарушение" and a.severity == "критичная"
+    ]
+    if len(positions) < 2:
+        return individual, collective, 0
+    rows = [
+        {
+            "index": n,
+            "criterion": combined[i].criterion,
+            "ids": [e.id for e in combined[i].evidence],
+            "explanation": combined[i].explanation,
+        }
+        for n, i in enumerate(positions)
+    ]
+    try:
+        response = client.request("dedup", DEDUP_INSTRUCTION + doc_context(document), rows, Duplicates)
+    except (ValueError, RuntimeError, OSError) as exc:
+        failures.append(f"Рецензент: повторы критичных дефектов не объединены — {exc}")
+        return individual, collective, 0
+    links = {
+        d.index: d.duplicate_of
+        for d in response.items
+        if d.duplicate_of is not None and d.index != d.duplicate_of
+        and 0 <= d.index < len(rows) and 0 <= d.duplicate_of < len(rows)
+    }
+    result = list(combined)
+    merged = 0
+    for n, i in enumerate(positions):
+        root, seen = n, {n}
+        while root in links:
+            root = links[root]
+            if root in seen:  # cycle: the model contradicts itself, keep the finding as is
+                break
+            seen.add(root)
+        else:
+            if root != n:
+                main = combined[positions[root]]
+                ids = ", ".join(dict.fromkeys(e.id for e in main.evidence))
+                result[i] = combined[i].model_copy(
+                    update={
+                        "severity": "существенная",
+                        "explanation": f"Повтор критичного дефекта «{main.criterion}» ({ids}). "
+                        + combined[i].explanation,
+                    }
+                )
+                merged += 1
+    return result[: len(individual)], result[len(individual) :], merged

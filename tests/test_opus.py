@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from validator.critic import Rulings, critique
+from validator.critic import Duplicates, Rulings, critique, merge_duplicates
 from validator.ingest import parse
 from validator.llm import ClaudeCLIClient, FakeClient
 from validator.models import Evidence, defect
@@ -134,3 +134,47 @@ def test_critic_failure_keeps_findings_and_is_reported():
     kept, dropped = critique(findings, Broken(), doc.text, failures)
     assert kept == findings and dropped == 0
     assert failures and failures[0].startswith("Рецензент")
+
+
+def three_critical():
+    doc = parse(["1. Вернуть 200.\n2. Вернуть 400.\n3. Отправить push."])
+    reqs = segment(doc, FakeClient())
+    return doc, [defect("Корректность", "критичная", [r], f"Дефект {r.id}", "Исправить") for r in reqs]
+
+
+def test_repeated_critical_defect_is_counted_once():
+    doc, findings = three_critical()
+
+    class Dedup(FakeClient):
+        def request(self, task, instruction, data, schema):
+            assert task == "dedup" and schema is Duplicates and len(data) == 3
+            return Duplicates(
+                items=[
+                    {"index": 0, "duplicate_of": None, "reason": "Основной"},
+                    {"index": 1, "duplicate_of": 0, "reason": "Тот же конфликт 200 и 400"},
+                ]
+            )
+
+    failures = []
+    individual, collective, merged = merge_duplicates(findings[:2], findings[2:], Dedup(), doc.text, failures)
+    assert merged == 1 and not failures
+    assert [a.severity for a in individual + collective] == ["критичная", "существенная", "критичная"]
+    # The repeat stays under its requirement but points to the defect it repeats.
+    assert "R-001" in individual[1].explanation and individual[1].evidence[0].id == "R-002"
+
+
+def test_duplicate_cycles_and_bad_indexes_are_ignored():
+    doc, findings = three_critical()
+
+    class Confused(FakeClient):
+        def request(self, *args):
+            return Duplicates(
+                items=[
+                    {"index": 0, "duplicate_of": 1, "reason": "x"},
+                    {"index": 1, "duplicate_of": 0, "reason": "x"},
+                    {"index": 2, "duplicate_of": 7, "reason": "x"},
+                ]
+            )
+
+    individual, collective, merged = merge_duplicates(findings, [], Confused(), doc.text, [])
+    assert merged == 0 and individual == findings

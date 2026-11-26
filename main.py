@@ -5,7 +5,7 @@ from math import ceil
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from validator.critic import critique
+from validator.critic import critique, merge_duplicates
 from validator.ingest import ingest
 from validator.lint import lint
 from validator.llm import ClaudeCLIClient, FakeClient, GeminiClient
@@ -24,8 +24,12 @@ def recheck(individual, collective, client, document, failures):
         kept, removed = critique(violations, client, document, failures)
         out.append([a for a in part if a.verdict != "нарушение"] + kept)
         dropped, total = dropped + removed, total + len(violations)
-    note = f"второй проход модели отклонил {dropped} из {total} замечаний и пересмотрел серьёзность"
-    return out[0], out[1], note
+    individual, collective, merged = merge_duplicates(out[0], out[1], client, document, failures)
+    note = (
+        f"второй проход модели отклонил {dropped} из {total} замечаний и пересмотрел серьёзность; "
+        f"повторов критичных дефектов объединено — {merged}"
+    )
+    return individual, collective, note
 
 
 def run(source, target, client):

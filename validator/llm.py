@@ -44,7 +44,7 @@ class FakeClient(LLMClient):
     model = "FakeClient"
 
     def request(self, task, instruction, data, schema):
-        if task in ("segment", "critic"):
+        if task in ("segment", "critic", "dedup"):
             return schema(items=[])
         from .review import COLLECTIVE, CRITERIA_BY_KIND
 
