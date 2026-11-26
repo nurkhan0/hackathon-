@@ -17,6 +17,23 @@ def test_report_structure_and_decision(tmp_path):
     assert "Сервис должен вернуть TBD." in report
 
 
+def test_confirmed_critical_defect_blocks_even_when_check_is_incomplete(tmp_path):
+    class Stub(FakeClient):
+        model = "offline-test"
+
+        def request(self, task, *args):
+            if task == "review":
+                raise RuntimeError("сбой")
+            return super().request(task, *args)
+
+    src, dst = tmp_path / "source.md", tmp_path / "report.md"
+    src.write_text("# Оплата\n1. Сервис должен вернуть TBD.\n", encoding="utf-8")
+    run(src, dst, Stub())
+    verdict = dst.read_text(encoding="utf-8").partition("## 6. Итог")[2]
+    assert "Начинать разработку и тестирование нельзя" in verdict
+    assert "Ревью: R-001" in verdict
+
+
 def test_pdf_text_layer_and_page_positions(tmp_path):
     from pypdf import PdfWriter
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject

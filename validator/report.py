@@ -162,14 +162,23 @@ def render(path, model, reqs, individual, collective, coverage, failures=()):
             f"  - {a.criterion} ({', '.join(e.id for e in a.evidence)}) — {cell(a.explanation)}"
         )
     lines += ["", "## 6. Итог", ""]
+    incomplete = failures or any(
+        a.verdict == "недостаточно данных" for a in individual + collective
+    )
     if mock:
         lines.append("Решение не принимается.")
-    elif failures or any(a.verdict == "недостаточно данных" for a in individual + collective):
+    elif critical:
+        # Unchecked parts can only add defects, so a confirmed critical one settles "no".
+        lines.append(
+            f"Начинать разработку и тестирование нельзя: подтверждено критичных дефектов — {len(critical)}."
+        )
+        if incomplete:
+            lines.append("Часть проверки не выполнена, перечень дефектов может быть неполным:")
+            lines.extend(f"- {x}" for x in failures or ["есть вердикты «недостаточно данных»"])
+    elif incomplete:
         lines.append("Неполная проверка, решение не принимается.")
         lines.append("Упавшие пачки:")
         lines.extend(f"- {x}" for x in failures or ["нет"])
-    elif critical:
-        lines.append("Начинать разработку и тестирование нельзя.")
     else:
         lines.append("По правилу допуска начинать разработку и тестирование можно.")
     if findings:

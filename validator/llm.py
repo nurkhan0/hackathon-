@@ -48,7 +48,8 @@ class GeminiClient(LLMClient):
             raise RuntimeError("Для Gemini выполните pip install -r requirements.txt") from None
 
         self.service = genai.Client(
-            api_key=api_key, http_options={"retry_options": {"attempts": 1}}
+            # timeout in ms: a hung request then ends with a retryable 504 instead of blocking forever
+            api_key=api_key, http_options={"retry_options": {"attempts": 1}, "timeout": 120_000}
         )
         self.model = model
         self.cache_dir = cache_dir
