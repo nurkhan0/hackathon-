@@ -1,0 +1,28 @@
+{
+  "name": "opus-high",
+  "model": "claude-opus-5-5 (Claude Code CLI, effort high)",
+  "seconds": 0,
+  "requests": 0,
+  "cached": 65,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "cost_usd": 0.0,
+  "error": null,
+  "requirements": 31,
+  "failed_batches": 1,
+  "violations": 247,
+  "critical": 12,
+  "found": 8,
+  "critical_found": 8,
+  "critical_precision": 1.0,
+  "hits": {
+    "Стык месяцев: дата совершения или проведения": "критичная",
+    "Ф-3 (один push) против Ф-4 (независимо от истории)": "критичная",
+    "200 с ERROR против 400": "критичная",
+    "Нет метода чтения настроек": "критичная",
+    "403 против 404": "критичная",
+    "GET для сохранения": "критичная",
+    "amount: integer в запросе, string в ответе": "критичная",
+    "Не указан Prod URL": "критичная"
+  }
+}

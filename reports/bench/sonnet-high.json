@@ -1,0 +1,28 @@
+{
+  "name": "sonnet-high",
+  "model": "claude-sonnet-5-5 (Claude Code CLI, effort high)",
+  "seconds": 963,
+  "requests": 58,
+  "cached": 0,
+  "input_tokens": 473710,
+  "output_tokens": 455928,
+  "cost_usd": 5.6011,
+  "error": null,
+  "requirements": 23,
+  "failed_batches": 0,
+  "violations": 126,
+  "critical": 4,
+  "found": 8,
+  "critical_found": 6,
+  "critical_precision": 1.0,
+  "hits": {
+    "Стык месяцев: дата совершения или проведения": "критичная",
+    "Ф-3 (один push) против Ф-4 (независимо от истории)": "критичная",
+    "200 с ERROR против 400": "критичная",
+    "Нет метода чтения настроек": "критичная",
+    "403 против 404": "критичная",
+    "GET для сохранения": "критичная",
+    "amount: integer в запросе, string в ответе": "существенная",
+    "Не указан Prod URL": "существенная"
+  }
+}
