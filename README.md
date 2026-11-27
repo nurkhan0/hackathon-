@@ -9,6 +9,7 @@
 | Агент | [`main.py`](main.py), [`validator/`](validator), [`requirements.txt`](requirements.txt) |
 | Проверенный документ | [`docs/requirements.md`](docs/requirements.md) |
 | Отчёт агента | [`reports/report.md`](reports/report.md) |
+| Видео-демо работы агента | [`docs/agent-demo.mp4`](docs/agent-demo.mp4) |
 
 Отчёт получен одной командой:
 
