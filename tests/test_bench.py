@@ -32,4 +32,6 @@ def test_usage_accumulates_and_counts_cache_hits():
     usage.hit()
     assert (usage.requests, usage.cached, usage.input_tokens, usage.output_tokens) == (2, 1, 110, 25)
     assert usage.cost_usd == 0.5
+    usage.add(input_tokens=1_000_000)
+    assert usage.summary().startswith("3 к модели, 1 из кэша; токены: вход 1 000 110, выход 25")
     assert FakeClient().usage.requests == 0

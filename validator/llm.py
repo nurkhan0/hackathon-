@@ -37,10 +37,13 @@ class Usage:
 
     def summary(self):
         cost = f"; стоимость по прайсу ≈ ${self.cost_usd:.2f}" if self.cost_usd else ""
+        def num(n):
+            return f"{n:,}".replace(",", " ")
+
         return (
-            f"{self.requests} к модели, {self.cached} из кэша; токены: вход {self.input_tokens:,}, "
-            f"выход {self.output_tokens:,}{cost}"
-        ).replace(",", " ")
+            f"{self.requests} к модели, {self.cached} из кэша; токены: вход {num(self.input_tokens)}, "
+            f"выход {num(self.output_tokens)}{cost}"
+        )
 
 
 class LLMClient(ABC):
